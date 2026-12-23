@@ -2369,6 +2369,7 @@ async function startServer(): Promise<void> {
 
     const contact = chatStore.upsertContact(viewer.id, target, savedName);
     broadcastPresenceForUser(viewer.id);
+    broadcastPresenceForUser(target.id);
     sendToUser(viewer.id, {
       type: 'presence:update',
       userId: target.id,
@@ -2391,12 +2392,17 @@ async function startServer(): Promise<void> {
     }
     broadcastPresenceForUser(req.user!.id);
     if (existingEntry) {
+      broadcastPresenceForUser(existingEntry.contactUserId);
+      const targetAfter = chatStore.getUserById(existingEntry.contactUserId);
+      const refreshedView = targetAfter
+        ? chatStore.buildPublicUserView(targetAfter, req.user!.id)
+        : null;
       sendToUser(req.user!.id, {
         type: 'presence:update',
         userId: existingEntry.contactUserId,
-        isOnline: false,
-        lastSeen: null,
-        avatarUrl: null,
+        isOnline: refreshedView?.isOnline ?? false,
+        lastSeen: refreshedView?.lastSeen ?? null,
+        avatarUrl: refreshedView?.avatarUrl ?? null,
       });
     }
     res.json({ ok: true });
@@ -3385,11 +3391,32 @@ async function startServer(): Promise<void> {
 
   // --- Wire AI Assistant (#182) & Chat Translation (#181) ---
   app.post('/api/ai/chat', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim().slice(0, 2000) : '';
-    if (!prompt) {
-      res.status(400).json({ error: 'Prompt is required.' });
+    const rawPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim().slice(0, 4000) : '';
+    const rawMode = typeof req.body?.mode === 'string' ? req.body.mode : 'general';
+    const mode = (['general', 'study', 'code', 'translate', 'write'].includes(rawMode)
+      ? rawMode
+      : 'general') as 'general' | 'study' | 'code' | 'translate' | 'write';
+
+    let image: { mimeType: string; data: string } | undefined;
+    if (req.body?.image && typeof req.body.image === 'object') {
+      const mimeType =
+        typeof req.body.image.mimeType === 'string' ? req.body.image.mimeType.trim().toLowerCase() : '';
+      const data = typeof req.body.image.data === 'string' ? req.body.image.data.trim() : '';
+      const allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+      if (allowedMimes.includes(mimeType) && data.length > 0 && data.length <= 7_000_000) {
+        image = { mimeType, data };
+      } else if (data.length > 7_000_000) {
+        res.status(413).json({ error: 'Image is too large. Please pick a smaller image.' });
+        return;
+      }
+    }
+
+    const prompt = rawPrompt || (image ? 'Analyze this image and explain what you see.' : '');
+    if (!prompt && !image) {
+      res.status(400).json({ error: 'Prompt or image is required.' });
       return;
     }
+
     const history = Array.isArray(req.body?.history)
       ? req.body.history
           .filter(
@@ -3400,15 +3427,15 @@ async function startServer(): Promise<void> {
                 (h as { role?: string }).role === 'model') &&
               typeof (h as { text?: unknown }).text === 'string',
           )
-          .slice(-12)
+          .slice(-14)
       : [];
 
     try {
-      const reply = await askWireAi({ prompt, history });
+      const reply = await askWireAi({ prompt, history, mode, image });
       res.json({ reply });
     } catch (err) {
       res.status(503).json({
-        error: err instanceof Error ? err.message : 'Wire AI service is currently unavailable.',
+        error: err instanceof Error ? err.message : 'Miskat AI service is currently unavailable.',
       });
     }
   });

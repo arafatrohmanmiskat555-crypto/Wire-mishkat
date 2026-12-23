@@ -6,6 +6,7 @@ on:
       server_url:
         description: 'Live published MISKAT WIRE URL (e.g. https://your-app.run.app)'
         required: true
+        default: 'https://ais-pre-i554vvxtxnpuiq4exnal2i-243572886018.asia-east1.run.app'
         type: string
 
 permissions:
@@ -30,6 +31,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install app dependencies
         run: npm install --legacy-peer-deps
@@ -60,7 +64,7 @@ jobs:
 
       - name: Install Capacitor CLI & Android platform
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           rm -rf android
           npx cap add android
 
@@ -106,9 +110,12 @@ jobs:
             echo "No GOOGLE_SERVICES_JSON secret set (skipping optional FCM config)"
           fi
 
-      - name: Copy app launcher icon from PWA assets
+      - name: Copy high-res Android launcher & adaptive icons
         run: |
-          if [ -f public/pwa-512x512.png ]; then
+          if [ -d apk-build/android-icons ]; then
+            cp -rf apk-build/android-icons/* android/app/src/main/res/
+            echo "Copied all density mipmap icons and adaptive icon XMLs"
+          elif [ -f public/pwa-512x512.png ]; then
             for dir in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
               mkdir -p "$dir"
               cp public/pwa-512x512.png "$dir/ic_launcher.png"

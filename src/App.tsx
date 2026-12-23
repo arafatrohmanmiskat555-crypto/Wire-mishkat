@@ -57,6 +57,7 @@ import { PermissionsOnboarding } from './components/PermissionsOnboarding';
 import { PersonalKeySetupScreen } from './components/PersonalKeySetupScreen';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { PeerProfileModal } from './components/PeerProfileModal';
+import { SaveContactModal } from './components/SaveContactModal';
 import { SettingsView, type SettingsSubTab } from './components/SettingsView';
 import { StatusView } from './components/StatusView';
 import { WhatsAppCameraModal } from './components/WhatsAppCameraModal';
@@ -241,6 +242,8 @@ export default function App() {
   const [showQrScanner, setShowQrScanner] = useState(false);
   const [showListCamera, setShowListCamera] = useState(false);
   const [profilePeer, setProfilePeer] = useState<PublicUserView | null>(null);
+  const [saveContactPeer, setSaveContactPeer] = useState<PublicUserView | null>(null);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [chatsCornerMenuOpen, setChatsCornerMenuOpen] = useState(false);
   const [showSwitchAccountSheet, setShowSwitchAccountSheet] = useState(false);
   const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(null);
@@ -253,6 +256,8 @@ export default function App() {
   const [selectedRowMenu, setSelectedRowMenu] = useState<UnifiedChatRow | null>(null);
   const [confirmDeleteChatRow, setConfirmDeleteChatRow] = useState<UnifiedChatRow | null>(null);
   const [bannerAlert, setBannerAlert] = useState<string | null>(null);
+  const chatBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const settingsBackHandlerRef = useRef<(() => boolean) | null>(null);
   const [headsUpNotif, setHeadsUpNotif] = useState<{
     id: string;
     title: string;
@@ -269,7 +274,9 @@ export default function App() {
   );
   const [serverPushSubCount, setServerPushSubCount] = useState<number | null>(null);
   const [pushDiagnostic, setPushDiagnostic] = useState<WebPushSubscribeStatus | null>(null);
-  const [pushBannerDismissed, setPushBannerDismissed] = useState(false);
+  const [pushBannerDismissed, setPushBannerDismissed] = useState(() =>
+    isEmbeddedPreviewIframe() || isRestrictedMobileWebView(),
+  );
   const [activatingPush, setActivatingPush] = useState(false);
   const [copiedPushUrl, setCopiedPushUrl] = useState(false);
 
@@ -3192,27 +3199,43 @@ export default function App() {
     setCalls([]);
   }
 
-  // Android / Browser Hardware Back Button Support (never exits app while inside a sub-view)
+  // Android / Browser Hardware Back Button Support (pops overlays, subpages, tabs, then asks Exit confirmation)
   const navStateSnapshot = useMemo(
     () => ({
+      hasExitConfirm: exitConfirmOpen,
       hasRowMenu: Boolean(selectedRowMenu),
       hasDeleteConfirm: Boolean(confirmDeleteChatRow),
       hasNewChat: showNewChatModal,
       hasQr: showQrScanner,
       hasListCamera: showListCamera,
       hasProfilePeer: Boolean(profilePeer),
+      hasSaveContactPeer: Boolean(saveContactPeer),
+      hasSwitchSheet: showSwitchAccountSheet,
+      hasChatsMenu: chatsCornerMenuOpen,
+      hasMwHub: mwHubOpen,
+      hasAiGuide: showAiGuideModal,
+      hasUpdatesMenu: updatesMenuOpen,
+      hasUpdatesChannels: activeTab === 'status' && updatesSection === 'channels',
       hasLockPrompt: Boolean(lockPromptTarget),
       hasThread: Boolean(activePeer || activeGroup),
       hasFolder: chatFolder !== 'none',
       hasNonHomeTab: activeTab !== 'chats',
     }),
     [
+      exitConfirmOpen,
       selectedRowMenu,
       confirmDeleteChatRow,
       showNewChatModal,
       showQrScanner,
       showListCamera,
       profilePeer,
+      saveContactPeer,
+      showSwitchAccountSheet,
+      chatsCornerMenuOpen,
+      mwHubOpen,
+      showAiGuideModal,
+      updatesMenuOpen,
+      updatesSection,
       lockPromptTarget,
       activePeer,
       activeGroup,
@@ -3226,63 +3249,149 @@ export default function App() {
     navSnapshotRef.current = navStateSnapshot;
   }, [navStateSnapshot]);
 
-  const prevOverlayDepthRef = useRef(0);
-  useEffect(() => {
-    if (!token || !currentUserId || isAppLocked || needsPermissionsStep) return;
-    const s = navStateSnapshot;
-    const depth =
-      (s.hasNonHomeTab ? 1 : 0) +
-      (s.hasFolder ? 1 : 0) +
-      (s.hasThread ? 1 : 0) +
-      (s.hasNewChat ||
-      s.hasQr ||
-      s.hasListCamera ||
-      s.hasProfilePeer ||
-      s.hasLockPrompt ||
-      s.hasRowMenu ||
-      s.hasDeleteConfirm
-        ? 1
-        : 0);
-
-    if (depth > prevOverlayDepthRef.current) {
-      window.history.pushState({ mwNavDepth: depth }, '');
+  const handleHardwareBack = useCallback((): boolean => {
+    if (callPhaseRef.current === 'connected' && !isCallMinimizedRef.current) {
+      setIsCallMinimized(true);
+      return true;
     }
-    prevOverlayDepthRef.current = depth;
-  }, [navStateSnapshot, token, currentUserId, isAppLocked, needsPermissionsStep]);
+    const s = navSnapshotRef.current;
+    if (s.hasExitConfirm) {
+      setExitConfirmOpen(false);
+      return true;
+    }
+    if (s.hasDeleteConfirm) {
+      setConfirmDeleteChatRow(null);
+      return true;
+    }
+    if (s.hasRowMenu) {
+      setSelectedRowMenu(null);
+      return true;
+    }
+    if (s.hasSaveContactPeer) {
+      setSaveContactPeer(null);
+      return true;
+    }
+    if (s.hasProfilePeer) {
+      setProfilePeer(null);
+      return true;
+    }
+    if (s.hasSwitchSheet) {
+      setShowSwitchAccountSheet(false);
+      return true;
+    }
+    if (s.hasChatsMenu) {
+      setChatsCornerMenuOpen(false);
+      return true;
+    }
+    if (s.hasMwHub) {
+      setMwHubOpen(false);
+      return true;
+    }
+    if (s.hasAiGuide) {
+      setShowAiGuideModal(false);
+      return true;
+    }
+    if (s.hasUpdatesMenu) {
+      setUpdatesMenuOpen(false);
+      return true;
+    }
+    if (s.hasLockPrompt) {
+      setLockPromptTarget(null);
+      return true;
+    }
+    if (s.hasListCamera) {
+      setShowListCamera(false);
+      return true;
+    }
+    if (s.hasNewChat) {
+      setShowNewChatModal(false);
+      return true;
+    }
+    if (s.hasQr) {
+      setShowQrScanner(false);
+      return true;
+    }
+    if (s.hasThread) {
+      if (chatBackHandlerRef.current && chatBackHandlerRef.current()) {
+        return true;
+      }
+      setActivePeer(null);
+      setActiveGroup(null);
+      return true;
+    }
+    if (s.hasNonHomeTab && settingsBackHandlerRef.current && settingsBackHandlerRef.current()) {
+      return true;
+    }
+    if (s.hasUpdatesChannels) {
+      setUpdatesSection('status');
+      return true;
+    }
+    if (s.hasFolder) {
+      setChatFolder('none');
+      return true;
+    }
+    if (s.hasNonHomeTab) {
+      setActiveTab('chats');
+      return true;
+    }
+    setExitConfirmOpen(true);
+    return false;
+  }, []);
 
   useEffect(() => {
+    try {
+      window.history.pushState({ mwGuard: true }, '');
+    } catch {
+      // Ignore
+    }
     const onPopState = () => {
-      if (callPhaseRef.current === 'connected' && !isCallMinimizedRef.current) {
-        setIsCallMinimized(true);
-        return;
-      }
-      const s = navSnapshotRef.current;
-      if (s.hasDeleteConfirm) {
-        setConfirmDeleteChatRow(null);
-      } else if (s.hasRowMenu) {
-        setSelectedRowMenu(null);
-      } else if (s.hasProfilePeer) {
-        setProfilePeer(null);
-      } else if (s.hasLockPrompt) {
-        setLockPromptTarget(null);
-      } else if (s.hasListCamera) {
-        setShowListCamera(false);
-      } else if (s.hasNewChat) {
-        setShowNewChatModal(false);
-      } else if (s.hasQr) {
-        setShowQrScanner(false);
-      } else if (s.hasThread) {
-        setActivePeer(null);
-        setActiveGroup(null);
-      } else if (s.hasFolder) {
-        setChatFolder('none');
-      } else if (s.hasNonHomeTab) {
-        setActiveTab('chats');
+      handleHardwareBack();
+      try {
+        window.history.pushState({ mwGuard: true }, '');
+      } catch {
+        // Ignore
       }
     };
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+
+    let capHandle: { remove?: () => void } | null = null;
+    try {
+      const capApp = (
+        window as unknown as {
+          Capacitor?: {
+            Plugins?: {
+              App?: {
+                addListener?: (
+                  event: string,
+                  cb: () => void,
+                ) => Promise<{ remove: () => void }> | { remove: () => void };
+                exitApp?: () => void;
+              };
+            };
+          };
+        }
+      ).Capacitor?.Plugins?.App;
+      if (capApp?.addListener) {
+        const res = capApp.addListener('backButton', () => {
+          handleHardwareBack();
+        });
+        if (res && typeof (res as Promise<{ remove: () => void }>).then === 'function') {
+          void (res as Promise<{ remove: () => void }>).then((h) => {
+            capHandle = h;
+          });
+        } else {
+          capHandle = res as { remove?: () => void };
+        }
+      }
+    } catch {
+      // Ignore non-Capacitor environments
+    }
+
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      capHandle?.remove?.();
+    };
+  }, [handleHardwareBack]);
 
   async function handleUpdateRowPref(row: UnifiedChatRow, patch: Partial<ChatUserPref>) {
     if (!token) return;
@@ -3944,15 +4053,17 @@ export default function App() {
           </div>
         )}
 
-        {/* Universal Background Notification Activation Banner (ensures every user & phone gets outside-app alerts) */}
+        {/* Background Notification Banner (hidden inside APK WebView / iframe so no Open-in-Chrome popup appears) */}
         {!pushBannerDismissed &&
+          !isEmbeddedPreviewIframe() &&
+          !isRestrictedMobileWebView() &&
           (notifPermState !== 'granted' || serverPushSubCount === 0) &&
           (() => {
-            const inIframe = isEmbeddedPreviewIframe() || pushDiagnostic === 'iframe-blocked';
-            const inRestrictedWebView =
-              isRestrictedMobileWebView() || pushDiagnostic === 'unsupported';
+            const inIframe = pushDiagnostic === 'iframe-blocked';
+            const inRestrictedWebView = pushDiagnostic === 'unsupported';
+            if (inIframe || inRestrictedWebView) return null;
             const shareUrl = getStandaloneShareUrl();
-            const isDenied = notifPermState === 'denied' && !inIframe && !inRestrictedWebView;
+            const isDenied = notifPermState === 'denied';
 
             const handleActivatePush = async () => {
               if (!token || activatingPush) return;
@@ -4780,13 +4891,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleSelectTab('ai')}
-                      title="Wire AI"
-                      aria-label="Wire AI"
-                      className="w-11 h-11 rounded-2xl bg-[#1a1d36] border border-violet-400/40 shadow-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+                      title="Ask Miskat AI"
+                      aria-label="Ask Miskat AI"
+                      className="w-11 h-11 p-[3px] rounded-full bg-[conic-gradient(from_140deg,#0064e0,#00c6ff,#c084fc,#ec4899,#0064e0)] shadow-[0_6px_20px_rgba(56,189,248,0.45)] flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
                     >
-                      <Sparkles
-                        className={`w-5 h-5 ${isGoldSkin ? 'text-amber-300' : 'text-cyan-300'}`}
-                      />
+                      <span className="w-full h-full rounded-full bg-[#090d1f] flex items-center justify-center">
+                        <span className="w-4 h-4 rounded-full bg-gradient-to-tr from-[#38bdf8] via-[#a855f7] to-[#ec4899]" />
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -4842,13 +4953,24 @@ export default function App() {
                     }}
                     onStartCall={handleStartCall}
                     onStartGroupCall={handleStartGroupCall}
-                    onQuickAddContact={handleQuickAddContact}
+                    onQuickAddContact={(p) => setSaveContactPeer(p)}
                     onReplyPrivately={handleReplyPrivately}
                     onMessagesMutated={refreshActiveThread}
                     onUserUpdated={(u) => setCurrentUser(u)}
                     onGroupUpdated={(g) => {
                       setActiveGroup(g);
                       setGroups((prev) => prev.map((x) => (x.id === g.id ? g : x)));
+                    }}
+                    onOpenNewGroup={() => handleSelectTab('communities')}
+                    onContactSaved={(saved) => {
+                      if (saved.user) {
+                        setActivePeer((prev) => (prev && prev.id === saved.contactUserId ? saved.user! : prev));
+                      }
+                      refreshAllData(token);
+                      setBannerAlert(`Saved ${saved.savedName} to contacts.`);
+                    }}
+                    onRegisterBackHandler={(fn) => {
+                      chatBackHandlerRef.current = fn;
                     }}
                   />
                 ) : (
@@ -4976,7 +5098,7 @@ export default function App() {
             </main>
           ) : activeTab === 'ai' ? (
             <main className="flex-1 min-w-0 min-h-0">
-              <AiAssistantPane token={token} />
+              <AiAssistantPane token={token} onBack={() => setActiveTab('chats')} />
             </main>
           ) : (
             <main className="flex-1 min-w-0 min-h-0">
@@ -5055,6 +5177,9 @@ export default function App() {
                 }}
                 onLogout={handleLogout}
                 onBack={() => setActiveTab('chats')}
+                onRegisterBackHandler={(fn) => {
+                  settingsBackHandlerRef.current = fn;
+                }}
               />
             </main>
           )}
@@ -5645,7 +5770,27 @@ export default function App() {
           onOpenChat={(p) => openConversationWithPeer(p)}
           onStartCall={handleStartCall}
           onUserUpdated={(u) => persistUpdatedUserState(u)}
-          onQuickAddContact={handleQuickAddContact}
+          onQuickAddContact={(p) => {
+            setProfilePeer(null);
+            setSaveContactPeer(p);
+          }}
+        />
+      )}
+
+      {saveContactPeer && (
+        <SaveContactModal
+          token={token}
+          peer={saveContactPeer}
+          mode={saveContactPeer.isContact ? 'edit' : 'save'}
+          onClose={() => setSaveContactPeer(null)}
+          onSaved={(saved) => {
+            setSaveContactPeer(null);
+            if (saved.user) {
+              setActivePeer((prev) => (prev && prev.id === saved.contactUserId ? saved.user! : prev));
+            }
+            refreshAllData(token);
+            setBannerAlert(`Saved ${saved.savedName} to contacts.`);
+          }}
         />
       )}
 
@@ -5777,6 +5922,58 @@ export default function App() {
                   সর্বোচ্চ ২টি অ্যাকাউন্ট যুক্ত করা হয়েছে
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Android Back Exit Confirmation Dialog */}
+      {exitConfirmOpen && (
+        <div
+          onClick={() => setExitConfirmOpen(false)}
+          className="fixed inset-0 z-[90] bg-black/70 flex items-center justify-center p-5"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs rounded-2xl bg-[#15192e] border border-white/15 p-5 text-white shadow-2xl space-y-4"
+          >
+            <div className="space-y-1">
+              <h3 className="text-base font-bold">Exit MISKAT WIRE?</h3>
+              <p className="text-xs text-slate-300">
+                আপনি কি সত্যিই অ্যাপ থেকে বের হতে চান?
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setExitConfirmOpen(false)}
+                className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExitConfirmOpen(false);
+                  try {
+                    const capApp = (
+                      window as unknown as {
+                        Capacitor?: { Plugins?: { App?: { exitApp?: () => void } } };
+                      }
+                    ).Capacitor?.Plugins?.App;
+                    if (capApp?.exitApp) {
+                      capApp.exitApp();
+                      return;
+                    }
+                  } catch {
+                    // Ignore
+                  }
+                  window.history.go(-2);
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white cursor-pointer"
+              >
+                Exit
+              </button>
             </div>
           </div>
         </div>

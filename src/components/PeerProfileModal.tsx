@@ -38,6 +38,7 @@ interface PeerProfileModalProps {
   onSearchInChat?: () => void;
   onUserUpdated: (user: UserProfile) => void;
   onQuickAddContact?: (peer: PublicUserView) => void;
+  initialOpenAllMedia?: boolean;
 }
 
 type MediaTab = 'photos' | 'videos' | 'docs' | 'links';
@@ -53,11 +54,12 @@ export function PeerProfileModal({
   onSearchInChat,
   onUserUpdated,
   onQuickAddContact,
+  initialOpenAllMedia = false,
 }: PeerProfileModalProps) {
   const [livePeer, setLivePeer] = useState<PublicUserView>(peer);
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages || []);
   const [loadingMedia, setLoadingMedia] = useState(!initialMessages);
-  const [showAllMedia, setShowAllMedia] = useState(false);
+  const [showAllMedia, setShowAllMedia] = useState(initialOpenAllMedia);
   const [mediaTab, setMediaTab] = useState<MediaTab>('photos');
   const [previewMedia, setPreviewMedia] = useState<{ kind: 'image' | 'video'; url: string } | null>(
     null,
@@ -367,14 +369,14 @@ export function PeerProfileModal({
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        {!livePeer.isContact && onQuickAddContact ? (
+        {onQuickAddContact ? (
           <button
             type="button"
             onClick={() => onQuickAddContact(livePeer)}
-            className="px-3 py-1.5 rounded-full bg-[#D9FDD3] dark:bg-[#005C4B] text-[#008069] dark:text-[#E9EDEF] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-1.5 rounded-full bg-[#D9FDD3] dark:bg-[#005C4B] text-[#008069] dark:text-[#E9EDEF] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
             <UserPlus className="w-3.5 h-3.5" />
-            <span>Save</span>
+            <span>{livePeer.isContact ? 'Edit' : 'Save'}</span>
           </button>
         ) : (
           <span className="w-9" />

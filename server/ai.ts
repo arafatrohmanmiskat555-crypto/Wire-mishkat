@@ -1,5 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
 
+export type WireAiMode = 'general' | 'study' | 'code' | 'translate' | 'write';
+
+const AI_MODEL = 'gemini-helium';
+
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -15,32 +19,88 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
+function buildSystemInstruction(mode: WireAiMode): string {
+  const base =
+    'You are Miskat AI, an advanced, friendly, Meta AI-style assistant built inside MISKAT WIRE. ' +
+    'Match the user\'s language naturally (Bengali, Banglish, or English). ' +
+    'Format answers cleanly with clear paragraphs, bullet lists, bold key points, and fenced code blocks when sharing code. ' +
+    'If the user shares an image, examine every visible detail carefully and answer accurately.';
+
+  switch (mode) {
+    case 'study':
+      return `${base} Act as a patient, crystal-clear tutor: break down concepts step-by-step, give simple examples, and highlight key formulas or exam takeaways.`;
+    case 'code':
+      return `${base} Act as a senior software engineer: provide clean, working, well-explained code blocks with concise debugging or architecture tips.`;
+    case 'translate':
+      return `${base} Act as a fluent translator across Bengali, Banglish, English, Hindi, and Arabic. Provide natural translations and briefly explain nuances if helpful.`;
+    case 'write':
+      return `${base} Act as an expert writer & editor: craft polished messages, essays, emails, captions, speeches, and summaries matching the requested tone.`;
+    default:
+      return base;
+  }
+}
+
 export async function askWireAi(params: {
   prompt: string;
   history?: Array<{ role: 'user' | 'model'; text: string }>;
+  mode?: WireAiMode;
+  image?: { mimeType: string; data: string };
 }): Promise<string> {
   const ai = getAiClient();
-  const chatHistory = (params.history || [])
-    .slice(-12)
-    .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`)
-    .join('\n');
+  const mode: WireAiMode = params.mode || 'general';
+  const systemInstruction = buildSystemInstruction(mode);
 
-  const fullPrompt = chatHistory
-    ? `${chatHistory}\nUser: ${params.prompt}`
-    : params.prompt;
+  const safeHistory = (params.history || []).slice(-14).filter((m) => m.text.trim().length > 0);
+  const currentContent: Array<
+    | { type: 'text'; text: string }
+    | { type: 'image'; mime_type: string; data: string }
+  > = [];
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: fullPrompt,
-    config: {
-      systemInstruction:
-        'You are Wire AI, a concise, helpful messaging assistant inside Mishkat Wire Chat (Bangladesh). Reply naturally in the same language the user writes in (Bengali, Banglish, or English). Keep answers practical and crisp.',
-    },
+  if (params.image && params.image.data && params.image.mimeType) {
+    currentContent.push({
+      type: 'image',
+      mime_type: params.image.mimeType,
+      data: params.image.data,
+    });
+  }
+  currentContent.push({
+    type: 'text',
+    text: params.prompt || 'Please analyze this image clearly and helpfully.',
   });
 
-  const text = response.text?.trim();
+  const input =
+    safeHistory.length > 0
+      ? [
+          ...safeHistory.map((turn) =>
+            turn.role === 'user'
+              ? {
+                  type: 'user_input' as const,
+                  content: [{ type: 'text' as const, text: turn.text }],
+                }
+              : {
+                  type: 'model_output' as const,
+                  content: [{ type: 'text' as const, text: turn.text }],
+                },
+          ),
+          {
+            type: 'user_input' as const,
+            content: currentContent,
+          },
+        ]
+      : params.image
+        ? currentContent
+        : params.prompt;
+
+  const interaction = await ai.interactions.create({
+    model: AI_MODEL,
+    input,
+    system_instruction: systemInstruction,
+    store: false,
+  });
+
+  const text = interaction.output_text?.trim();
   if (!text) {
-    throw new Error('AI assistant returned an empty response.');
+    throw new Error('Miskat AI returned an empty response. Please try again.');
   }
   return text;
 }
@@ -50,16 +110,16 @@ export async function translateMessageText(params: {
   targetLanguage: string;
 }): Promise<string> {
   const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `Translate the following chat message into ${params.targetLanguage}. Output ONLY the translated text without quotes or explanations.\n\nMessage:\n${params.text}`,
-    config: {
-      systemInstruction:
-        'You are a precise translator supporting Bengali, Banglish, English, Hindi, and Arabic.',
-    },
+  const interaction = await ai.interactions.create({
+    model: AI_MODEL,
+    input: `Translate the following chat message into ${params.targetLanguage}. Output ONLY the translated text without quotes or explanations.\n\nMessage:\n${params.text}`,
+    system_instruction:
+      'You are a precise translator supporting Bengali, Banglish, English, Hindi, and Arabic.',
+    generation_config: { thinking_level: 'low' },
+    store: false,
   });
 
-  const text = response.text?.trim();
+  const text = interaction.output_text?.trim();
   if (!text) {
     throw new Error('Translation returned empty text.');
   }
@@ -114,11 +174,13 @@ export async function answerGuideQuestion(
 
   try {
     const ai = getAiClient();
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `User question about how to use Mishkat Wire Chat: "${clean}"\n\nApp sections (0-5):\n0: Personal Key/PIN & Forgot Key Admin OTP (01618071324)\n1: Chats, Voice Notes & Media\n2: Audio & Video Calls\n3: 24h Status, Groups & Communities\n4: Outside-App Notifications & Real Last Seen Privacy\n5: Themes (Purple+Blue / Black+Gold), Daily Backup & Multi-SIM\n\nReply in 1-2 helpful sentences in Bengali/Banglish or English matching the user's question, and start your final line with CHAPTER:<0-5>.`,
+    const interaction = await ai.interactions.create({
+      model: AI_MODEL,
+      input: `User question about how to use Mishkat Wire Chat: "${clean}"\n\nApp sections (0-5):\n0: Personal Key/PIN & Forgot Key Admin OTP (01618071324)\n1: Chats, Voice Notes & Media\n2: Audio & Video Calls\n3: 24h Status, Groups & Communities\n4: Outside-App Notifications & Real Last Seen Privacy\n5: Themes (Purple+Blue / Black+Gold), Daily Backup & Multi-SIM\n\nReply in 1-2 helpful sentences in Bengali/Banglish or English matching the user's question, and start your final line with CHAPTER:<0-5>.`,
+      generation_config: { thinking_level: 'low' },
+      store: false,
     });
-    const raw = response.text?.trim() || '';
+    const raw = interaction.output_text?.trim() || '';
     const match = raw.match(/CHAPTER:\s*([0-5])/i);
     const chapterIndex = match ? Number(match[1]) : fallback.chapterIndex;
     const answer = raw.replace(/CHAPTER:\s*[0-5]/gi, '').trim() || fallback.answer;

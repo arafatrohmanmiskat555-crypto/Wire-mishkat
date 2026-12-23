@@ -8,6 +8,7 @@ import {
   Check,
   CheckCheck,
   CheckSquare,
+  ChevronRight,
   Copy,
   Crown,
   Download,
@@ -51,6 +52,7 @@ import {
   Sticker,
   Timer,
   Trash2,
+  User,
   UserCheck,
   UserPlus,
   Users,
@@ -98,6 +100,7 @@ import {
   StickerCreatorModal,
 } from './ChatModals';
 import { PeerProfileModal } from './PeerProfileModal';
+import { SaveContactModal } from './SaveContactModal';
 import { VoiceNoteBubble } from './VoiceNoteBubble';
 import { WhatsAppCameraModal } from './WhatsAppCameraModal';
 
@@ -139,6 +142,9 @@ interface ChatPaneProps {
   onMessagesMutated: () => void;
   onUserUpdated: (user: UserProfile) => void;
   onGroupUpdated: (group: GroupChat) => void;
+  onOpenNewGroup?: () => void;
+  onContactSaved?: (contact: ContactEntry) => void;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 const EMOJI_CATALOG = [
@@ -229,6 +235,9 @@ export function ChatPane({
   onMessagesMutated,
   onUserUpdated,
   onGroupUpdated,
+  onOpenNewGroup,
+  onContactSaved,
+  onRegisterBackHandler,
 }: ChatPaneProps) {
   const chatKey = group ? `group:${group.id}` : peer?.id || '';
   const chatPref: ChatUserPref = currentUser.chatPrefs[chatKey] || {};
@@ -256,6 +265,7 @@ export function ChatPane({
   const [msgSearch, setMsgSearch] = useState('');
   const [showStarredOnly, setShowStarredOnly] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPage, setMenuPage] = useState<'main' | 'more' | 'mute' | 'disappearing' | 'theme'>('main');
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [trayTab, setTrayTab] = useState<'none' | 'emoji' | 'gif' | 'sticker'>('none');
   const [traySearch, setTraySearch] = useState('');
@@ -271,6 +281,8 @@ export function ChatPane({
   const [showStickerCreator, setShowStickerCreator] = useState(false);
   const [showGroupDrawer, setShowGroupDrawer] = useState(false);
   const [showPeerProfile, setShowPeerProfile] = useState(false);
+  const [peerProfileInitialMedia, setPeerProfileInitialMedia] = useState(false);
+  const [showSaveContactModal, setShowSaveContactModal] = useState(false);
   const [showCameraModal, setShowCameraModal] = useState(false);
   const [deletePromptMsgs, setDeletePromptMsgs] = useState<ChatMessage[] | null>(null);
   const [viewOnceMedia, setViewOnceMedia] = useState<ChatMessage | null>(null);
@@ -300,6 +312,8 @@ export function ChatPane({
   const longPressTimerRef = useRef<number | null>(null);
   const [swipingMsgId, setSwipingMsgId] = useState<string | null>(null);
   const [swipeDeltaX, setSwipeDeltaX] = useState(0);
+  const lastTypingEmitRef = useRef<number>(0);
+  const [renderLimit, setRenderLimit] = useState<number>(80);
   const [reactionBarMsgId, setReactionBarMsgId] = useState<string | null>(null);
   const [mediaPreviewOpen, setMediaPreviewOpen] = useState(false);
 
@@ -322,7 +336,14 @@ export function ChatPane({
       window.clearTimeout(typingTimerRef.current);
       typingTimerRef.current = null;
     }
-    setDraft(currentUser.chatPrefs[chatKey]?.draft || '');
+    let storedDraft = '';
+    try {
+      storedDraft = localStorage.getItem(`mw_draft_${chatKey}`) || '';
+    } catch {
+      storedDraft = '';
+    }
+    setDraft(storedDraft || currentUser.chatPrefs[chatKey]?.draft || '');
+    setRenderLimit(80);
     setSelectedIds([]);
     setReplyTarget(null);
     setEditingMsg(null);
@@ -330,7 +351,10 @@ export function ChatPane({
     setMsgSearch('');
     setShowStarredOnly(false);
     setMenuOpen(false);
+    setMenuPage('main');
     setShowPeerProfile(false);
+    setPeerProfileInitialMedia(false);
+    setShowSaveContactModal(false);
     return () => {
       if (draftSyncTimerRef.current) {
         window.clearTimeout(draftSyncTimerRef.current);
@@ -344,13 +368,121 @@ export function ChatPane({
   }, [chatKey]);
 
   useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    const handler = (): boolean => {
+      if (showSaveContactModal) {
+        setShowSaveContactModal(false);
+        return true;
+      }
+      if (showPeerProfile) {
+        setShowPeerProfile(false);
+        setPeerProfileInitialMedia(false);
+        return true;
+      }
+      if (showGroupDrawer) {
+        setShowGroupDrawer(false);
+        return true;
+      }
+      if (showCameraModal) {
+        setShowCameraModal(false);
+        return true;
+      }
+      if (showPollModal) {
+        setShowPollModal(false);
+        return true;
+      }
+      if (showEventModal) {
+        setShowEventModal(false);
+        return true;
+      }
+      if (showContactCardModal) {
+        setShowContactCardModal(false);
+        return true;
+      }
+      if (showStickerCreator) {
+        setShowStickerCreator(false);
+        return true;
+      }
+      if (forwardMessages) {
+        setForwardMessages(null);
+        return true;
+      }
+      if (infoMessage) {
+        setInfoMessage(null);
+        return true;
+      }
+      if (deletePromptMsgs) {
+        setDeletePromptMsgs(null);
+        return true;
+      }
+      if (viewOnceMedia) {
+        setViewOnceMedia(null);
+        return true;
+      }
+      if (lightboxUrl) {
+        setLightboxUrl(null);
+        return true;
+      }
+      if (menuOpen) {
+        if (menuPage !== 'main') {
+          setMenuPage('main');
+        } else {
+          setMenuOpen(false);
+        }
+        return true;
+      }
+      if (attachMenuOpen) {
+        setAttachMenuOpen(false);
+        return true;
+      }
+      if (trayTab !== 'none') {
+        setTrayTab('none');
+        return true;
+      }
+      if (searchOpen) {
+        setSearchOpen(false);
+        setMsgSearch('');
+        return true;
+      }
+      if (selectedIds.length > 0) {
+        setSelectedIds([]);
+        return true;
+      }
+      return false;
+    };
+    onRegisterBackHandler(handler);
+    return () => onRegisterBackHandler(null);
+  }, [
+    onRegisterBackHandler,
+    showSaveContactModal,
+    showPeerProfile,
+    showGroupDrawer,
+    showCameraModal,
+    showPollModal,
+    showEventModal,
+    showContactCardModal,
+    showStickerCreator,
+    forwardMessages,
+    infoMessage,
+    deletePromptMsgs,
+    viewOnceMedia,
+    lightboxUrl,
+    menuOpen,
+    menuPage,
+    attachMenuOpen,
+    trayTab,
+    searchOpen,
+    selectedIds.length,
+  ]);
+
+  useEffect(() => {
     if (!uploadError || failedVoiceUpload) return;
     const t = window.setTimeout(() => setUploadError(null), 4500);
     return () => window.clearTimeout(t);
   }, [uploadError, failedVoiceUpload]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    endRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [messages.length, chatKey]);
 
   useEffect(() => {
@@ -383,39 +515,38 @@ export function ChatPane({
       window.clearTimeout(typingTimerRef.current);
       typingTimerRef.current = null;
     }
+    lastTypingEmitRef.current = 0;
     setDraft('');
     onTypingChange(false);
-    if (currentUser.chatPrefs[chatKey]?.draft) {
-      onUserUpdated({
-        ...currentUser,
-        chatPrefs: {
-          ...currentUser.chatPrefs,
-          [chatKey]: {
-            ...(currentUser.chatPrefs[chatKey] || {}),
-            draft: '',
-          },
-        },
-      });
+    try {
+      localStorage.removeItem(`mw_draft_${chatKey}`);
+    } catch {
+      // ignore
     }
-    const clearEpoch = draftEpochRef.current;
-    updatePref({ draft: '' }, clearEpoch).catch(() => {});
   }
 
   function handleDraftChange(val: string) {
     setDraft(val);
-    onTypingChange(true);
+    const now = Date.now();
+    if (now - lastTypingEmitRef.current > 2500) {
+      lastTypingEmitRef.current = now;
+      onTypingChange(true);
+    }
     if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
     typingTimerRef.current = window.setTimeout(() => {
+      lastTypingEmitRef.current = 0;
       onTypingChange(false);
-    }, 1500);
+    }, 1800);
 
-    if (draftSyncTimerRef.current) window.clearTimeout(draftSyncTimerRef.current);
-    const syncEpoch = draftEpochRef.current;
-    draftSyncTimerRef.current = window.setTimeout(() => {
-      draftSyncTimerRef.current = null;
-      if (syncEpoch !== draftEpochRef.current) return;
-      updatePref({ draft: val }, syncEpoch).catch(() => {});
-    }, 700);
+    try {
+      if (val) {
+        localStorage.setItem(`mw_draft_${chatKey}`, val);
+      } else {
+        localStorage.removeItem(`mw_draft_${chatKey}`);
+      }
+    } catch {
+      // ignore
+    }
   }
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -510,6 +641,7 @@ export function ChatPane({
     setReplyTarget(null);
     setViewOnceMode(false);
     clearDraftNow();
+    textareaRef.current?.focus({ preventScroll: true });
     requestAnimationFrame(() => {
       textareaRef.current?.focus({ preventScroll: true });
     });
@@ -985,270 +1117,449 @@ export function ChatPane({
 
           <button
             type="button"
-            onClick={() => setMenuOpen((m) => !m)}
+            onClick={() => {
+              setMenuPage('main');
+              setMenuOpen((m) => !m);
+            }}
             title="More options"
+            aria-label="More options"
             className="w-9 h-10 rounded-full flex items-center justify-center text-white hover:bg-white/10 cursor-pointer"
           >
             <MoreVertical className="w-5 h-5 stroke-[1.9]" />
           </button>
         </div>
 
-        {/* Overflow Chat Actions Menu */}
+        {/* WhatsApp-Style Three-Dot Overflow Menu */}
         {menuOpen && (
-          <div className="absolute right-3 top-14 z-40 w-60 bg-[#15172c] border border-violet-500/30 text-white rounded-2xl shadow-2xl p-2 space-y-0.5 text-sm">
-            <button
-              type="button"
+          <>
+            <div
               onClick={() => {
                 setMenuOpen(false);
-                setSearchOpen((s) => !s);
+                setMenuPage('main');
               }}
-              className="w-full px-3 py-2.5 rounded-xl hover:bg-white/[0.08] flex items-center gap-2.5 text-left cursor-pointer"
-            >
-              <Search className="w-4 h-4 text-[#a7a9c4]" />
-              <span>Search</span>
-            </button>
-            {peer && !peer.isContact && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onQuickAddContact(peer);
-                }}
-                className="w-full px-3 py-2.5 rounded-xl hover:bg-white/[0.08] flex items-center gap-2.5 text-left cursor-pointer text-cyan-300 font-semibold"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Add to contacts</span>
-              </button>
-            )}
-            {group && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setShowGroupDrawer(true);
-                }}
-                className="w-full px-3 py-2.5 rounded-xl hover:bg-white/[0.08] flex items-center gap-2.5 text-left cursor-pointer"
-              >
-                <Settings className="w-4 h-4 text-violet-300" />
-                <span>Group Info & Permissions</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setShowStarredOnly((s) => !s);
-                setMenuOpen(false);
-              }}
-              className="w-full px-3 py-2.5 rounded-xl hover:bg-white/[0.08] flex items-center gap-2.5 text-left cursor-pointer"
-            >
-              <Star className="w-4 h-4 text-amber-500" />
-              <span>{showStarredOnly ? 'Show All Messages' : 'Starred Messages'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                updatePref({ pinned: !chatPref.pinned });
-                setMenuOpen(false);
-              }}
-              className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left cursor-pointer"
-            >
-              <Pin className="w-4 h-4" />
-              <span>{chatPref.pinned ? 'Unpin Chat' : 'Pin Chat'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                updatePref({ favorite: !chatPref.favorite });
-                setMenuOpen(false);
-              }}
-              className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left cursor-pointer"
-            >
-              <Star className="w-4 h-4" />
-              <span>{chatPref.favorite ? 'Remove Favorite' : 'Add to Favorites'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                updatePref({ archived: !chatPref.archived });
-                setMenuOpen(false);
-              }}
-              className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left cursor-pointer"
-            >
-              <Archive className="w-4 h-4" />
-              <span>{chatPref.archived ? 'Unarchive Chat' : 'Archive Chat'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                updatePref({ locked: !chatPref.locked });
-                setMenuOpen(false);
-              }}
-              className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left cursor-pointer"
-            >
-              <Lock className="w-4 h-4" />
-              <span>{chatPref.locked ? 'Unlock Chat' : 'Lock Chat'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                updatePref({ markedUnread: !chatPref.markedUnread });
-                setMenuOpen(false);
-              }}
-              className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left cursor-pointer"
-            >
-              <MailCheck className="w-4 h-4" />
-              <span>Mark as Unread</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const muted = chatPref.mutedUntil && chatPref.mutedUntil > Date.now();
-                updatePref({ mutedUntil: muted ? null : Date.now() + 8 * 3600 * 1000 });
-                setMenuOpen(false);
-              }}
-              className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left cursor-pointer"
-            >
-              {chatPref.mutedUntil && chatPref.mutedUntil > Date.now() ? (
-                <Volume2 className="w-4 h-4" />
+              className="fixed inset-0 z-30"
+              aria-hidden="true"
+            />
+            <div className="absolute right-2 top-[56px] z-40 w-[238px] max-h-[78dvh] overflow-y-auto bg-[#1b1f27] border border-white/[0.08] text-[#e9edef] rounded-2xl shadow-[0_14px_38px_rgba(0,0,0,0.62)] py-2 text-[0.95rem]">
+              {menuPage === 'main' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                      onOpenNewGroup?.();
+                    }}
+                    className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <span>New group</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                      if (group) {
+                        setShowGroupDrawer(true);
+                      } else if (peer) {
+                        setPeerProfileInitialMedia(false);
+                        setShowPeerProfile(true);
+                      }
+                    }}
+                    className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <span>{group ? 'Group info' : 'View contact'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                      setSearchOpen(true);
+                    }}
+                    className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <span>Search</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                      if (group) {
+                        setShowGroupDrawer(true);
+                      } else if (peer) {
+                        setPeerProfileInitialMedia(true);
+                        setShowPeerProfile(true);
+                      }
+                    }}
+                    className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <span>Media, links and docs</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMenuPage('mute')}
+                    className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <span>
+                      {chatPref.mutedUntil && chatPref.mutedUntil > Date.now()
+                        ? 'Unmute notifications'
+                        : 'Mute notifications'}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-[#8696a0]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMenuPage('disappearing')}
+                    className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <span>Disappearing messages</span>
+                    <ChevronRight className="w-4 h-4 text-[#8696a0]" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMenuPage('theme')}
+                    className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <span>Chat theme</span>
+                    <ChevronRight className="w-4 h-4 text-[#8696a0]" />
+                  </button>
+
+                  <div className="my-1 border-t border-white/[0.08]" />
+
+                  <button
+                    type="button"
+                    onClick={() => setMenuPage('more')}
+                    className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <span>More</span>
+                    <ChevronRight className="w-4 h-4 text-[#8696a0]" />
+                  </button>
+                </>
+              ) : menuPage === 'mute' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setMenuPage('main')}
+                    className="w-full px-4 py-2.5 border-b border-white/[0.08] flex items-center gap-2 text-xs font-semibold text-[#8696a0] hover:bg-white/[0.05] cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Mute notifications</span>
+                  </button>
+                  {[
+                    { label: '8 hours', ms: 8 * 3600 * 1000 },
+                    { label: '1 week', ms: 7 * 24 * 3600 * 1000 },
+                    { label: 'Always', ms: 365 * 24 * 3600 * 1000 },
+                    { label: 'Unmute (Notifications On)', ms: 0 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        updatePref({ mutedUntil: opt.ms > 0 ? Date.now() + opt.ms : null });
+                        setMenuOpen(false);
+                        setMenuPage('main');
+                      }}
+                      className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left text-sm cursor-pointer"
+                    >
+                      <span>{opt.label}</span>
+                      {opt.ms === 0 && !(chatPref.mutedUntil && chatPref.mutedUntil > Date.now()) && (
+                        <Check className="w-4 h-4 text-[#00a884]" />
+                      )}
+                    </button>
+                  ))}
+                </>
+              ) : menuPage === 'disappearing' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setMenuPage('main')}
+                    className="w-full px-4 py-2.5 border-b border-white/[0.08] flex items-center gap-2 text-xs font-semibold text-[#8696a0] hover:bg-white/[0.05] cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Disappearing messages</span>
+                  </button>
+                  {[
+                    { label: 'Off', ms: 0 },
+                    { label: '24 hours', ms: 86400000 },
+                    { label: '7 days', ms: 604800000 },
+                    { label: '90 days', ms: 7776000000 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        updatePref({ disappearingMs: opt.ms });
+                        setMenuOpen(false);
+                        setMenuPage('main');
+                      }}
+                      className="w-full px-5 py-3 hover:bg-white/[0.07] flex items-center justify-between text-left text-sm cursor-pointer"
+                    >
+                      <span>{opt.label}</span>
+                      {(chatPref.disappearingMs || 0) === opt.ms && (
+                        <Check className="w-4 h-4 text-[#00a884]" />
+                      )}
+                    </button>
+                  ))}
+                </>
+              ) : menuPage === 'theme' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setMenuPage('main')}
+                    className="w-full px-4 py-2.5 border-b border-white/[0.08] flex items-center gap-2 text-xs font-semibold text-[#8696a0] hover:bg-white/[0.05] cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Chat theme</span>
+                  </button>
+                  <div className="p-2.5 grid grid-cols-2 gap-2">
+                    {[
+                      { id: 'default', label: 'Default', swatch: 'from-violet-700 to-cyan-600' },
+                      { id: 'purple-blue', label: 'Cosmic', swatch: 'from-fuchsia-600 to-blue-600' },
+                      { id: 'black-gold', label: 'Gold', swatch: 'from-amber-600 to-yellow-400' },
+                      { id: 'emerald', label: 'Emerald', swatch: 'from-emerald-700 to-teal-500' },
+                      { id: 'ocean', label: 'Ocean', swatch: 'from-sky-700 to-cyan-500' },
+                      { id: 'warm', label: 'Amber', swatch: 'from-orange-800 to-amber-500' },
+                      { id: 'midnight', label: 'Midnight', swatch: 'from-slate-900 to-indigo-900' },
+                    ].map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          updatePref({ wallpaper: t.id });
+                          setMenuOpen(false);
+                          setMenuPage('main');
+                        }}
+                        className={`p-2 rounded-xl border text-left text-xs font-semibold cursor-pointer ${
+                          wallpaperKey === t.id
+                            ? 'border-[#00a884] bg-white/10'
+                            : 'border-white/10 hover:bg-white/5'
+                        }`}
+                      >
+                        <div className={`h-8 rounded-lg bg-gradient-to-br ${t.swatch} mb-1.5`} />
+                        <span>{t.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
               ) : (
-                <VolumeX className="w-4 h-4" />
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setMenuPage('main')}
+                    className="w-full px-4 py-2.5 border-b border-white/[0.08] flex items-center gap-2 text-xs font-semibold text-[#8696a0] hover:bg-white/[0.05] cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>More options</span>
+                  </button>
+
+                  {peer && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setMenuPage('main');
+                        setShowSaveContactModal(true);
+                      }}
+                      className="w-full px-4 py-2.5 hover:bg-white/[0.07] flex items-center gap-2.5 text-left text-sm text-cyan-300 font-semibold cursor-pointer"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>{peer.isContact ? 'Edit contact' : 'Save contact'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowStarredOnly((s) => !s);
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-white/[0.07] flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                  >
+                    <Star className="w-4 h-4 text-amber-400" />
+                    <span>{showStarredOnly ? 'Show All Messages' : 'Starred messages'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updatePref({ pinned: !chatPref.pinned });
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-white/[0.07] flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                  >
+                    <Pin className="w-4 h-4 text-[#8696a0]" />
+                    <span>{chatPref.pinned ? 'Unpin chat' : 'Pin chat'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updatePref({ favorite: !chatPref.favorite });
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-white/[0.07] flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                  >
+                    <Star className="w-4 h-4 text-[#8696a0]" />
+                    <span>{chatPref.favorite ? 'Remove favorite' : 'Add to favorites'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updatePref({ archived: !chatPref.archived });
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-white/[0.07] flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                  >
+                    <Archive className="w-4 h-4 text-[#8696a0]" />
+                    <span>{chatPref.archived ? 'Unarchive chat' : 'Archive chat'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updatePref({ locked: !chatPref.locked });
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-white/[0.07] flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                  >
+                    <Lock className="w-4 h-4 text-[#8696a0]" />
+                    <span>{chatPref.locked ? 'Unlock chat' : 'Lock chat'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updatePref({ markedUnread: !chatPref.markedUnread });
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-white/[0.07] flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                  >
+                    <MailCheck className="w-4 h-4 text-[#8696a0]" />
+                    <span>Mark as unread</span>
+                  </button>
+
+                  <div className="px-4 py-2 flex items-center justify-between text-xs border-t border-white/[0.06] mt-1">
+                    <span className="text-[#8696a0]">Custom Tone</span>
+                    <select
+                      value={chatPref.customTone || 'default'}
+                      onChange={(e) =>
+                        updatePref({ customTone: e.target.value as ChatUserPref['customTone'] })
+                      }
+                      className="px-2 py-1 rounded-lg border border-white/15 bg-[#0e1218] text-white text-xs"
+                    >
+                      <option value="default">Default</option>
+                      <option value="classic">Classic</option>
+                      <option value="chime">Chime</option>
+                      <option value="pulse">Pulse</option>
+                      <option value="soft">Soft</option>
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuPage('main');
+                      handleExportChat('txt');
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-white/[0.07] flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-[#8696a0]" />
+                    <span>Export chat (.txt)</span>
+                  </button>
+
+                  <div className="my-1 border-t border-white/[0.08]" />
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiRequest(
+                        `/api/chats/${encodeURIComponent(group ? group.id : peer!.id)}/clear`,
+                        { method: 'POST', token, body: { isGroup: Boolean(group) } },
+                      );
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                      onMessagesMutated();
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-rose-500/15 text-rose-400 flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Clear chat</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await apiRequest<{ user?: UserProfile }>(
+                        `/api/chats/${encodeURIComponent(group ? group.id : peer!.id)}?isGroup=${Boolean(group)}`,
+                        { method: 'DELETE', token },
+                      );
+                      if (res.user) onUserUpdated(res.user);
+                      setMenuOpen(false);
+                      setMenuPage('main');
+                      onMessagesMutated();
+                      onBack?.();
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-rose-500/15 text-rose-400 flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Delete chat</span>
+                  </button>
+
+                  {peer && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await apiRequest<{ user: UserProfile }>(
+                            `/api/users/${peer.id}/block`,
+                            { method: 'POST', token, body: { block: !isBlocked } },
+                          );
+                          onUserUpdated(res.user);
+                          setMenuOpen(false);
+                          setMenuPage('main');
+                        }}
+                        className="w-full px-4 py-2.5 hover:bg-amber-500/15 text-amber-400 flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                      >
+                        <Ban className="w-4 h-4" />
+                        <span>{isBlocked ? 'Unblock contact' : 'Block contact'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiRequest(`/api/users/${peer.id}/report`, {
+                            method: 'POST',
+                            token,
+                            body: { reason: 'Spam or abuse reported from chat' },
+                          });
+                          setMenuOpen(false);
+                          setMenuPage('main');
+                        }}
+                        className="w-full px-4 py-2.5 hover:bg-orange-500/15 text-orange-400 flex items-center gap-2.5 text-left text-sm cursor-pointer"
+                      >
+                        <Flag className="w-4 h-4" />
+                        <span>Report contact</span>
+                      </button>
+                    </>
+                  )}
+                </>
               )}
-              <span>
-                {chatPref.mutedUntil && chatPref.mutedUntil > Date.now()
-                  ? 'Unmute Notifications'
-                  : 'Mute Notifications (8h)'}
-              </span>
-            </button>
-
-            <div className="px-3 py-1.5 flex items-center justify-between border-t border-slate-100 dark:border-slate-800">
-              <span>Disappearing</span>
-              <select
-                value={chatPref.disappearingMs || 0}
-                onChange={(e) => updatePref({ disappearingMs: Number(e.target.value) })}
-                className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
-              >
-                <option value={0}>Off</option>
-                <option value={86400000}>24h</option>
-                <option value={604800000}>7d</option>
-                <option value={7776000000}>90d</option>
-              </select>
             </div>
-
-            <div className="px-3 py-1.5 flex items-center justify-between">
-              <span className="flex items-center gap-1">
-                <Palette className="w-3.5 h-3.5" /> Wallpaper
-              </span>
-              <select
-                value={wallpaperKey}
-                onChange={(e) => updatePref({ wallpaper: e.target.value })}
-                className="px-2 py-1 rounded border border-violet-400/40 bg-[#0A0D22] text-white text-xs"
-              >
-                <option value="default">Cosmic Default</option>
-                <option value="purple-blue">Purple + Blue</option>
-                <option value="black-gold">Black + Gold</option>
-                <option value="emerald">Emerald Night</option>
-                <option value="ocean">Ocean Glow</option>
-                <option value="warm">Amber Dusk</option>
-                <option value="midnight">Midnight</option>
-              </select>
-            </div>
-
-            <div className="px-3 py-1.5 flex items-center justify-between">
-              <span>Custom Tone</span>
-              <select
-                value={chatPref.customTone || 'default'}
-                onChange={(e) =>
-                  updatePref({ customTone: e.target.value as ChatUserPref['customTone'] })
-                }
-                className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
-              >
-                <option value="default">Default</option>
-                <option value="classic">Classic</option>
-                <option value="chime">Chime</option>
-                <option value="pulse">Pulse</option>
-                <option value="soft">Soft</option>
-              </select>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => handleExportChat('txt')}
-              className="w-full px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export Chat (.txt)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={async () => {
-                await apiRequest(`/api/chats/${encodeURIComponent(group ? group.id : peer!.id)}/clear`, {
-                  method: 'POST',
-                  token,
-                  body: { isGroup: Boolean(group) },
-                });
-                setMenuOpen(false);
-                onMessagesMutated();
-              }}
-              className="w-full px-3 py-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 flex items-center gap-2 text-left cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>Clear chat</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={async () => {
-                const res = await apiRequest<{ user?: UserProfile }>(
-                  `/api/chats/${encodeURIComponent(group ? group.id : peer!.id)}?isGroup=${Boolean(group)}`,
-                  { method: 'DELETE', token },
-                );
-                if (res.user) onUserUpdated(res.user);
-                setMenuOpen(false);
-                onMessagesMutated();
-                onBack?.();
-              }}
-              className="w-full px-3 py-2 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 flex items-center gap-2 text-left cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>Delete chat</span>
-            </button>
-
-            {peer && (
-              <>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await apiRequest<{ user: UserProfile }>(
-                      `/api/users/${peer.id}/block`,
-                      { method: 'POST', token, body: { block: !isBlocked } },
-                    );
-                    onUserUpdated(res.user);
-                    setMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-2 rounded-xl hover:bg-amber-50 dark:hover:bg-amber-950/30 text-amber-700 flex items-center gap-2 text-left cursor-pointer"
-                >
-                  <Ban className="w-4 h-4" />
-                  <span>{isBlocked ? 'Unblock Contact' : 'Block Contact'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiRequest(`/api/users/${peer.id}/report`, {
-                      method: 'POST',
-                      token,
-                      body: { reason: 'Spam or abuse reported from chat' },
-                    });
-                    setMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-2 rounded-xl hover:bg-orange-50 dark:hover:bg-orange-950/30 text-orange-700 flex items-center gap-2 text-left cursor-pointer"
-                >
-                  <Flag className="w-4 h-4" />
-                  <span>Report Contact</span>
-                </button>
-              </>
-            )}
-          </div>
+          </>
         )}
       </header>
 
@@ -1366,6 +1677,18 @@ export function ChatPane({
           </div>
         </div>
 
+        {visibleMessages.length > renderLimit && (
+          <div className="flex justify-center py-1">
+            <button
+              type="button"
+              onClick={() => setRenderLimit((prev) => prev + 80)}
+              className="px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-cyan-200 cursor-pointer"
+            >
+              Load older messages ({visibleMessages.length - renderLimit})
+            </button>
+          </div>
+        )}
+
         {visibleMessages.length === 0 ? (
           <div className="flex flex-col items-center justify-center text-center max-w-sm mx-auto py-12">
             <Avatar name={title} avatarUrl={avatarUrl} size="xl" ring={isGoldSkin ? 'gold' : 'neon'} />
@@ -1375,7 +1698,7 @@ export function ChatPane({
             </p>
           </div>
         ) : (
-          visibleMessages.map((msg) => {
+          visibleMessages.slice(-renderLimit).map((msg) => {
             const isMine = msg.senderId === currentUser.id;
             const isSelected = selectedIds.includes(msg.id);
             const isStarred = Boolean(msg.starredBy?.includes(currentUser.id));
@@ -1428,11 +1751,10 @@ export function ChatPane({
             return (
               <div
                 key={msg.id}
+                style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 68px' }}
                 onPointerDown={(e) => {
                   swipeStartXRef.current = e.clientX;
                   swipeStartYRef.current = e.clientY;
-                  setSwipingMsgId(msg.id);
-                  setSwipeDeltaX(0);
                   if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
                   longPressTimerRef.current = window.setTimeout(() => {
                     if (!msg.deletedForEveryone) setReactionBarMsgId(msg.id);
@@ -1448,8 +1770,13 @@ export function ChatPane({
                       longPressTimerRef.current = null;
                     }
                   }
-                  if (dx > 0 && dy < 32 && swipingMsgId === msg.id) {
-                    setSwipeDeltaX(Math.min(72, dx));
+                  if (dx > 14 && dy < 24) {
+                    const step = dx >= 46 ? 48 : dx >= 24 ? 26 : 12;
+                    if (swipingMsgId !== msg.id) setSwipingMsgId(msg.id);
+                    if (swipeDeltaX !== step) setSwipeDeltaX(step);
+                  } else if (dy >= 24 && swipingMsgId === msg.id) {
+                    setSwipingMsgId(null);
+                    setSwipeDeltaX(0);
                   }
                 }}
                 onPointerUp={(e) => {
@@ -2567,6 +2894,7 @@ export function ChatPane({
               <textarea
                 ref={textareaRef}
                 rows={1}
+                enterKeyHint="send"
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value)}
                 onKeyDown={(e) => {
@@ -2996,11 +3324,31 @@ export function ChatPane({
           peer={peer}
           currentUser={currentUser}
           initialMessages={messages}
-          onClose={() => setShowPeerProfile(false)}
+          initialOpenAllMedia={peerProfileInitialMedia}
+          onClose={() => {
+            setShowPeerProfile(false);
+            setPeerProfileInitialMedia(false);
+          }}
           onStartCall={onStartCall}
           onSearchInChat={() => setSearchOpen(true)}
           onUserUpdated={onUserUpdated}
-          onQuickAddContact={onQuickAddContact}
+          onQuickAddContact={() => {
+            setShowPeerProfile(false);
+            setPeerProfileInitialMedia(false);
+            setShowSaveContactModal(true);
+          }}
+        />
+      )}
+      {showSaveContactModal && peer && (
+        <SaveContactModal
+          token={token}
+          peer={peer}
+          mode={peer.isContact ? 'edit' : 'save'}
+          onClose={() => setShowSaveContactModal(false)}
+          onSaved={(saved) => {
+            setShowSaveContactModal(false);
+            onContactSaved?.(saved);
+          }}
         />
       )}
     </div>

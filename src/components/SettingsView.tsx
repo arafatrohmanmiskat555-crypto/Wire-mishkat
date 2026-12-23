@@ -132,6 +132,7 @@ interface SettingsViewProps {
   initialSubTab?: SettingsSubTab;
   onLogout: () => void;
   onBack?: () => void;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 export type SettingsSubTab =
@@ -297,6 +298,7 @@ export function SettingsView({
   initialSubTab = 'menu',
   onLogout,
   onBack,
+  onRegisterBackHandler,
 }: SettingsViewProps) {
   const [subTab, setSubTab] = useState<SettingsSubTab>(initialSubTab);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -336,6 +338,47 @@ export function SettingsView({
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    const handler = (): boolean => {
+      if (showThemeDrawer) {
+        setShowThemeDrawer(false);
+        return true;
+      }
+      if (showWallpaperDrawer) {
+        setShowWallpaperDrawer(false);
+        return true;
+      }
+      if (openPrivacyPickerKey) {
+        setOpenPrivacyPickerKey(null);
+        return true;
+      }
+      if (showHelpModal) {
+        setShowHelpModal(false);
+        return true;
+      }
+      if (showAboutModal) {
+        setShowAboutModal(false);
+        return true;
+      }
+      if (subTab !== 'menu') {
+        setSubTab('menu');
+        return true;
+      }
+      return false;
+    };
+    onRegisterBackHandler(handler);
+    return () => onRegisterBackHandler(null);
+  }, [
+    onRegisterBackHandler,
+    showThemeDrawer,
+    showWallpaperDrawer,
+    openPrivacyPickerKey,
+    showHelpModal,
+    showAboutModal,
+    subTab,
+  ]);
 
   // Profile state
   const [name, setName] = useState(user.name);

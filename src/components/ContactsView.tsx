@@ -21,6 +21,7 @@ import {
   normalizeBDPhone,
 } from '../utils/phone';
 import { Avatar } from './BrandMark';
+import { SaveContactModal } from './SaveContactModal';
 
 interface ContactsViewProps {
   token: string;
@@ -49,6 +50,7 @@ export function ContactsView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [editModalContact, setEditModalContact] = useState<ContactEntry | null>(null);
 
   useEffect(() => {
     if (!error) return;
@@ -406,11 +408,8 @@ export function ContactsView({
                       )}
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingId(c.id);
-                          setEditingName(c.savedName);
-                        }}
-                        title="Edit contact name"
+                        onClick={() => setEditModalContact(c)}
+                        title="Edit contact"
                         className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-slate-300 hover:text-cyan-300 hover:bg-white/10 cursor-pointer"
                       >
                         <Pencil className="w-4 h-4" />
@@ -451,6 +450,31 @@ export function ContactsView({
           )}
         </div>
       </div>
+
+      {editModalContact && (
+        <SaveContactModal
+          token={token}
+          initialPhone={editModalContact.phone}
+          initialName={editModalContact.savedName}
+          peer={
+            editModalContact.user
+              ? { ...editModalContact.user, isContact: true, savedName: editModalContact.savedName }
+              : null
+          }
+          mode="edit"
+          onClose={() => setEditModalContact(null)}
+          onSaved={(saved) => {
+            setEditModalContact(null);
+            setSuccessMsg(`Saved ${saved.savedName} to contacts.`);
+            onRefreshContacts();
+          }}
+          onDeleted={async () => {
+            const id = editModalContact.id;
+            setEditModalContact(null);
+            await handleDelete(id);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -169,6 +169,7 @@ interface DatabaseState {
   phoneRates: Record<string, PhoneRateState>;
   keyResetRequests: Record<string, KeyResetRequest>;
   loginOtpRequests?: Record<string, LoginOtpRequest>;
+  adminDefaultPinResetV1?: boolean;
   vapidKeys?: VapidKeyPair;
   pushSubscriptions: Record<string, PushSubscriptionRecord[]>;
 }
@@ -287,6 +288,7 @@ class ChatStore {
           phoneRates: parsed.phoneRates || {},
           keyResetRequests: parsed.keyResetRequests || {},
           loginOtpRequests: parsed.loginOtpRequests || {},
+          adminDefaultPinResetV1: Boolean(parsed.adminDefaultPinResetV1),
           vapidKeys: parsed.vapidKeys,
           pushSubscriptions: parsed.pushSubscriptions || {},
         };
@@ -317,6 +319,7 @@ class ChatStore {
       phoneRates: {},
       keyResetRequests: {},
       loginOtpRequests: {},
+      adminDefaultPinResetV1: false,
       pushSubscriptions: {},
     };
   }
@@ -405,6 +408,21 @@ class ChatStore {
         user.hasPersonalKey = hasPersonal;
         changed = true;
       }
+    }
+    // One-time initial Admin PIN recovery seed (uses scrypt hash+salt, never overwrites future user changes)
+    if (!this.state.adminDefaultPinResetV1) {
+      const adminId = this.state.phoneIndex[ADMIN_CONTROL_PHONE];
+      if (adminId && this.state.users[adminId]) {
+        this.state.userSecrets[adminId] = {
+          ...(this.state.userSecrets[adminId] || {}),
+          personalKeyHash: DEFAULT_ACCESS_KEY_HASH,
+          personalKeySalt: DEFAULT_ACCESS_KEY_SALT,
+        };
+        this.state.users[adminId].hasPersonalKey = true;
+        delete this.state.phoneRates[ADMIN_CONTROL_PHONE];
+      }
+      this.state.adminDefaultPinResetV1 = true;
+      changed = true;
     }
     for (const sess of Object.values(this.state.sessions)) {
       if (!sess.groupId || !this.state.accountGroups[sess.groupId]) {
@@ -1929,7 +1947,13 @@ class ChatStore {
     const viewer = this.state.users[viewerId];
     const isBlockedByViewer = Boolean(viewer?.blockedUserIds.includes(target.id));
 
-    // Strict Contact Privacy: Unsaved numbers show ONLY their formatted phone number.
+    // Strict Contact Privacy: Unsaved numbers show formatted phone number only,
+    // while Profile Photo strictly follows owner's Profile Photo Privacy setting:
+    // - Everyone: visible even to unsaved numbers
+    // - My Contacts: visible ONLY if owner has saved viewer in their Contact List
+    // - Nobody: hidden from everyone
+    const canViewPhoto = !blocked && this.canViewRule(target, viewerId, target.privacy.profilePhoto);
+
     if (!isSelf && !savedContact) {
       return {
         id: target.id,
@@ -1938,12 +1962,12 @@ class ChatStore {
         username: '',
         about: '',
         links: [],
-        avatarUrl: null,
+        avatarUrl: canViewPhoto ? target.avatarUrl : null,
         lastSeen: null,
         isOnline: false,
         canViewLastSeen: false,
         canViewOnline: false,
-        canViewPhoto: false,
+        canViewPhoto,
         canViewAbout: false,
         isContact: false,
         isBlocked: isBlockedByViewer,
@@ -1954,7 +1978,6 @@ class ChatStore {
 
     const canViewOnline = !blocked && this.canViewRule(target, viewerId, target.privacy.onlineStatus);
     const canViewLastSeen = !blocked && this.canViewRule(target, viewerId, target.privacy.lastSeen);
-    const canViewPhoto = !blocked && this.canViewRule(target, viewerId, target.privacy.profilePhoto);
     const canViewAbout = !blocked && this.canViewRule(target, viewerId, target.privacy.about);
 
     const actuallyOnline = this.isUserOnline(target.id);

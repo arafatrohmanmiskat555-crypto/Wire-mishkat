@@ -4,8 +4,8 @@ export type AppSkinMode = 'purple-blue' | 'black-gold';
 export type FontScalePreset = 'small' | 'normal' | 'large';
 
 export const APP_ICON_ASSETS = {
-  'purple-blue': '/assets/aistudio/file_0000000080fc821198ff082b805c3b95_9d081b9a.png',
-  'black-gold': '/src/assets/images/black_gold_icon_1797292901183.jpg',
+  'purple-blue': '/assets/aistudio/file_000000007d909211b82e646f112feb93_bbd45829.png',
+  'black-gold': '/assets/aistudio/file_000000007d909211b82e646f112feb93_bbd45829.png',
 } as const;
 
 export const WALLPAPER_ASSETS = {
